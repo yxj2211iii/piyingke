@@ -87,6 +87,9 @@ XHR.prototype.send=function(){
   });
 };
 /* Image / media src */
+var pendingSrc=(typeof WeakMap!=="undefined")?new WeakMap():null;
+function setPending(el,promise){if(pendingSrc)pendingSrc.set(el,promise);return promise;}
+function clearPending(el){if(pendingSrc)pendingSrc.delete(el);}
 function patchSrc(proto){
   var desc=Object.getOwnPropertyDescriptor(proto,"src");
   if(!desc||!desc.set)return;
@@ -95,17 +98,38 @@ function patchSrc(proto){
     get:function(){return desc.get.call(this);},
     set:function(v){
       var name=assetName(v),el=this;
-      if(!name){desc.set.call(el,v);return;}
-      loadURL(name).then(function(u){desc.set.call(el,u);}).catch(function(){desc.set.call(el,v);});
+      if(!name){clearPending(el);desc.set.call(el,v);return;}
+      var token=(el.__b64Token=(el.__b64Token||0)+1);
+      var p=loadURL(name).then(function(u){
+        if(el.__b64Token===token){desc.set.call(el,u);}
+        return u;
+      }).catch(function(){if(el.__b64Token===token){desc.set.call(el,v);}});
+      setPending(el,p);
     }
   });
 }
 patchSrc(HTMLImageElement.prototype);
-if(window.HTMLMediaElement)patchSrc(HTMLMediaElement.prototype);
+if(window.HTMLMediaElement){
+  patchSrc(HTMLMediaElement.prototype);
+  /* play()/load() called right after src assignment must wait for b64 decode,
+     otherwise play() rejects with no supported source and CG falls back */
+  var origPlay=HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play=function(){
+    var el=this,p=pendingSrc&&pendingSrc.get(el);
+    if(p)return p.then(function(){return origPlay.call(el);});
+    return origPlay.call(el);
+  };
+  var origLoad=HTMLMediaElement.prototype.load;
+  HTMLMediaElement.prototype.load=function(){
+    var el=this,p=pendingSrc&&pendingSrc.get(el);
+    if(p){p.then(function(){try{origLoad.call(el);}catch(e){}});return;}
+    return origLoad.call(el);
+  };
+}
 if(window.HTMLSourceElement)patchSrc(HTMLSourceElement.prototype);
 /* Audio/Image constructors bypass the src setter */
 var OrigAudio=window.Audio;
-if(OrigAudio){window.Audio=function(src){var a=new OrigAudio();if(src){var n=assetName(src);if(n){loadURL(n).then(function(u){a.src=u;});}else{a.src=src;}}return a;};window.Audio.prototype=OrigAudio.prototype;}
+if(OrigAudio){window.Audio=function(src){var a=new OrigAudio();if(src){var n=assetName(src);if(n){setPending(a,loadURL(n).then(function(u){a.src=u;return u;}));}else{a.src=src;}}return a;};window.Audio.prototype=OrigAudio.prototype;}
 var OrigImage=window.Image;
 if(OrigImage){window.Image=function(w,h){var im=(w!==undefined)?new OrigImage(w,h):new OrigImage();return im;};window.Image.prototype=OrigImage.prototype;}
 /* setAttribute('src', ...) */
@@ -113,10 +137,22 @@ var origSetAttr=Element.prototype.setAttribute;
 Element.prototype.setAttribute=function(k,v){
   if(k==="src"&&(this instanceof HTMLImageElement||(window.HTMLMediaElement&&this instanceof HTMLMediaElement)||(window.HTMLSourceElement&&this instanceof HTMLSourceElement))){
     var name=assetName(v),el=this;
-    if(name){loadURL(name).then(function(u){origSetAttr.call(el,k,u);});return;}
+    if(name){var token=(el.__b64Token=(el.__b64Token||0)+1);setPending(el,loadURL(name).then(function(u){if(el.__b64Token===token){origSetAttr.call(el,k,u);}return u;}));return;}
   }
   return origSetAttr.apply(this,arguments);
 };
+/* prefetch CG videos in background so CG playback is instant (blob cache) */
+var CG_VIDEOS=["cg-bride.mp4","cg-nightvisit.mp4","cg-alley.mp4","cg-locust.mp4","cg-hundred.mp4","asset-u.mp4","cg-axiu.mp4","cg-hundred-siege.mp4","cg-burn.mp4","cg-dawn.mp4"];
+function prefetchCg(){
+  var i=0;
+  function next(){
+    if(i>=CG_VIDEOS.length)return;
+    loadURL(CG_VIDEOS[i++]).then(next,next);
+  }
+  next();
+}
+if(window.requestIdleCallback){requestIdleCallback(prefetchCg,{timeout:4000});}
+else{setTimeout(prefetchCg,2500);}
 })();
 </script>
 <script type="module">
