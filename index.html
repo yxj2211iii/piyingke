@@ -72,20 +72,18 @@ XHR.prototype.send=function(){
       Object.defineProperty(xhr,"readyState",{value:4,configurable:true});
       Object.defineProperty(xhr,"status",{value:200,configurable:true});
       Object.defineProperty(xhr,"statusText",{value:"OK",configurable:true});
+      try{Object.defineProperty(xhr,"responseURL",{value:new URL("assets/"+xhr.__b64Name,location.href).href,configurable:true});}catch(e){}
       Object.defineProperty(xhr,"response",{value:resp,configurable:true});
       try{Object.defineProperty(xhr,"responseText",{value:(typeof resp==="string"?resp:""),configurable:true});}catch(e){}
-      if(typeof xhr.onreadystatechange==="function")xhr.onreadystatechange();
       xhr.dispatchEvent(new Event("readystatechange"));
-      if(typeof xhr.onload==="function")xhr.onload();
-      xhr.dispatchEvent(new Event("load"));
-      xhr.dispatchEvent(new Event("loadend"));
+      xhr.dispatchEvent(new ProgressEvent("load"));
+      xhr.dispatchEvent(new ProgressEvent("loadend"));
     });
   }).catch(function(err){
     Object.defineProperty(xhr,"readyState",{value:4,configurable:true});
     Object.defineProperty(xhr,"status",{value:404,configurable:true});
-    if(typeof xhr.onerror==="function")xhr.onerror(err);
-    xhr.dispatchEvent(new Event("error"));
-    xhr.dispatchEvent(new Event("loadend"));
+    xhr.dispatchEvent(new ProgressEvent("error"));
+    xhr.dispatchEvent(new ProgressEvent("loadend"));
   });
 };
 /* Image / media src */
@@ -105,6 +103,11 @@ function patchSrc(proto){
 patchSrc(HTMLImageElement.prototype);
 if(window.HTMLMediaElement)patchSrc(HTMLMediaElement.prototype);
 if(window.HTMLSourceElement)patchSrc(HTMLSourceElement.prototype);
+/* Audio/Image constructors bypass the src setter */
+var OrigAudio=window.Audio;
+if(OrigAudio){window.Audio=function(src){var a=new OrigAudio();if(src){var n=assetName(src);if(n){loadURL(n).then(function(u){a.src=u;});}else{a.src=src;}}return a;};window.Audio.prototype=OrigAudio.prototype;}
+var OrigImage=window.Image;
+if(OrigImage){window.Image=function(w,h){var im=(w!==undefined)?new OrigImage(w,h):new OrigImage();return im;};window.Image.prototype=OrigImage.prototype;}
 /* setAttribute('src', ...) */
 var origSetAttr=Element.prototype.setAttribute;
 Element.prototype.setAttribute=function(k,v){
